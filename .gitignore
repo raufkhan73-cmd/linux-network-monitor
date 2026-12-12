@@ -3,3 +3,5 @@ hello.sh
 notes.txt
 test-log.txt
 projects/
+monitor-state.json
+__pycache__/

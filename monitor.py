@@ -1,10 +1,21 @@
 import subprocess
 from datetime import datetime
 import socket
+import json
+
+state_file_path = "/home/rauf/linux-practice/monitor-state.json"
+alert_log_path = "/home/rauf/linux-practice/alert.log"
 
 target = "1.1.1.1"
 
 timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+try:
+    with open(state_file_path, "r") as state_file:
+        previous_states = json.load(state_file)
+
+except FileNotFoundError:
+    previous_states = {}
 
 result = subprocess.run(
     ["ping", "-c", "1", target],
@@ -77,13 +88,74 @@ http_result = subprocess.run(
 if http_result.returncode == 0:
     http_status, http_response_time = http_result.stdout.split()
 
-    print("\nHTTP Status:", http_status)
-    print("HTTP Response Time:", float(http_response_time), "seconds")
+    http_status = int(http_status)
+
+    if 200 <= http_status < 400:
+        http_status = str(http_status)
+        print("\nHTTP Status:", http_status)
+        print("HTTP Response Time:", float(http_response_time), "seconds")
+
+    else:
+        http_status = str(http_status)
+        print("\nHTTP Monitoring: FAILED")
+        print("HTTP Error Code:", http_status)
 
 else:
-    print("\nHTTP Monitoring: FAILED")
-    print(http_result.stdout)
+    http_status = "FAILED"
+    http_response_time = "N/A"
 
+    print("\nHTTP Monitoring: FAILED")
+    print(http_result.stderr)
+
+# Notification State Management
+
+current_states = {
+    "PING": "WORKING" if status == "REACHABLE" else "FAILED",
+    "DNS": dns_status,
+    "HTTP": "WORKING" if http_status.isdigit() and 200 <= int(http_status) < 400 else "FAILED"
+}
+
+for service, current_status in current_states.items():
+
+    previous_status = previous_states.get(service)
+
+    if previous_status is None and current_status == "WORKING":
+        continue
+
+    if previous_status == current_status:
+        continue
+
+    if current_status == "FAILED":
+        notification_title = f"{service} FAILURE"
+        notification_message = f"{service} monitoring has failed."
+
+    else:
+        notification_title = f"{service} RECOVERED"
+        notification_message = f"{service} monitoring has recovered."
+    
+    # Record alert event
+
+    alert_entry = (
+        f"{timestamp} | "
+        f"{service} | "
+        f"{'FAILURE' if current_status == 'FAILED' else 'RECOVERED'} | "
+        f"{notification_message}\n"
+    )
+
+    with open(alert_log_path, "a") as alert_file:
+        alert_file.write(alert_entry)
+
+    subprocess.run([
+        "notify-send",
+        "-u", "critical" if current_status == "FAILED" else "normal",
+        notification_title,
+        notification_message
+    ])
+
+# Save current monitoring states
+
+with open(state_file_path, "w") as state_file:
+    json.dump(current_states, state_file, indent=4)
 
 # Unified Monitoring Log
 
